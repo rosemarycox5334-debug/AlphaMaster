@@ -628,13 +628,23 @@ class AlphaEngine:
 
     # ── Main training loop ────────────────────────────────────────────────────
 
+    def _should_stop(self, completed: int) -> bool:
+        patience = ModelConfig.EARLY_STOP_PATIENCE
+        # _best_update_step 是从零开始的索引，completed 是已完成步数。
+        return (patience > 0 and self.best_formula is not None
+                and completed - (self._best_update_step + 1) >= patience)
+
     def train(self, start_step: int = 0, end_step: int | None = None,
-              migration_hook=None, verbose_header: bool = True):
+              migration_hook=None, verbose_header: bool = True, *, early_stop: bool = True):
         if self.data_manager is None:
             raise RuntimeError("AlphaEngine requires a data_manager.")
 
         if end_step is None:
             end_step = ModelConfig.TRAIN_STEPS
+
+        if early_stop and self._should_stop(start_step):
+            print(f"[早停] 第 {start_step} 步已满足早停条件，跳过续训。")
+            return
 
         if verbose_header:
             print("开始 Alpha 因子挖掘训练" +
@@ -1050,9 +1060,15 @@ class AlphaEngine:
 
             self._save_training_history_live()
 
-            if (step + 1) % 20 == 0 or (step + 1) == end_step:
+            stop = early_stop and step + 1 < end_step and self._should_stop(step + 1)
+            if stop or (step + 1) % 20 == 0 or (step + 1) == end_step:
                 ckpt = self.save_checkpoint(step + 1)
                 tqdm.write(f"[检查点] → {ckpt} (最优={self.best_score:.3f})")
+
+            if stop:
+                tqdm.write(f"[早停] 第 {step+1} 步，最优验证分 {self.best_score:.4f} "
+                           f"已连续 {self._stagnation_steps} 步未提升。")
+                break
 
             # ── Part F: Migration hook（多岛训练时交换精英）────────────
             if migration_hook is not None and (step + 1) % ModelConfig.MIGRATION_INTERVAL == 0:
@@ -1296,6 +1312,7 @@ class AlphaEngine:
             "best_score":           self.best_score,
             "best_formula":         self.best_formula,
             "best_snapshot":        self._best_snapshot,
+            "best_update_step":     self._best_update_step,
             "factor_pool":          self.factor_pool,
             "factor_pool_counter":  self._factor_pool_counter,
             "elite_pool":           self._elite_pool,
@@ -1346,6 +1363,8 @@ class AlphaEngine:
         self._elite_pool = self._dedup_elite_pool(self._elite_pool)
 
         completed = ckpt.get("step", 0)
+        # 旧检查点没有最佳步，从恢复处重新计满耐心窗口。
+        self._best_update_step = ckpt.get("best_update_step", max(0, completed - 1))
         tqdm.write(f"[检查点] 已从 {path} 恢复。"
                    f" 当前步={completed}  最优={self.best_score:.4f}"
                    f"  精英池={len(self._elite_pool)}（去重后）")

@@ -101,7 +101,9 @@ class IslandAlphaEngine:
         print(f"  total_steps={total_steps}  phases={n_phases}")
         print(f"{'='*60}\n")
 
+        last_improvement = 0
         for phase in range(n_phases):
+            previous_best = self.global_best_score
             start = phase * self.migration_interval
             end = min((phase + 1) * self.migration_interval, total_steps)
 
@@ -110,8 +112,17 @@ class IslandAlphaEngine:
                       f"steps [{start}:{end}]")
                 # 每个 island 独立训练一个阶段
                 isl.train(start_step=start, end_step=end,
-                          migration_hook=None, verbose_header=False)
+                          migration_hook=None, verbose_header=False, early_stop=False)
                 self._update_global_best()
+
+            # 所有岛跑完同一阶段后才判断，避免某个岛提前退出导致步数错位。
+            if self.global_best_score > previous_best:
+                last_improvement = self.islands[self.global_best_island]._best_update_step + 1
+            patience = ModelConfig.EARLY_STOP_PATIENCE
+            if (patience > 0 and self.global_best_formula is not None
+                    and end - last_improvement >= patience and phase + 1 < n_phases):
+                print(f"[早停] 第 {end} 步，全局最优验证分连续 {end-last_improvement} 步未提升。")
+                break
 
             # 阶段结束：迁移 elite
             self._migrate_elites(end)

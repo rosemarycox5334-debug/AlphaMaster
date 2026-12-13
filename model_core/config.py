@@ -98,6 +98,9 @@ class ModelConfig:
     # noise_boost: 停滞时噪声提升倍率
     ADAPTIVE_NOISE:      bool  = True
     STAGNATION_WINDOW:   int   = 500
+    # 已有合格公式后，最优验证分连续多少步未提升就停止；0 关闭。
+    # 留出三个停滞窗口，让自适应噪声和重启有机会生效。
+    EARLY_STOP_PATIENCE: int = 1500
     NOISE_MIN:           float = 0.15
     NOISE_MAX:           float = 0.60
     NOISE_BOOST_FACTOR:  float = 2.0   # noise += 0.2 * (stagnation / window)
